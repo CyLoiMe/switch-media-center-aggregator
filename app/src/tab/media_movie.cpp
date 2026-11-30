@@ -314,18 +314,19 @@ void MediaMovie::doMovie() {
 
 namespace {
 
-/// DetailCell is built for a settings list: its value is capped at 300 px, never
-/// shrinks, and a longer value wraps onto a second line that the row's fixed height
-/// then cuts off. On a full-width row that reads as "cut off, with a wide gap in the
-/// middle" — so give the value most of the row and keep it on one line.
+/// Compact row: "音轨  粤语 · EAC3 2.0", both labels at the left, no empty column
+/// between them. DetailCell is a settings row by default — the label grows and the
+/// value is pinned to the right edge, capped at 300 px — which on a detail page
+/// reads as a line of dots.
 void layoutTrackCell(SelectorCell* cell) {
-    // 70.0f, NOT 0.7f: this fork takes percentages 0..100 (`setWidthPercentage(100)`
-    // everywhere else). 0.7 meant 0.7% of the row — five pixels, which is where
-    // "粤…" came from.
-    cell->detail->setMaxWidthPercentage(70.0f);
+    cell->title->setGrow(0.0f);
+    cell->detail->setGrow(0.0f);
     cell->detail->setShrink(1.0f);
+    cell->detail->setHorizontalAlign(brls::HorizontalAlign::LEFT);
+    // 90.0f, NOT 0.9f: percentages are 0..100 in this fork (see docs/conventions.md).
+    // It also replaces the point max-width from the cell's own XML.
+    cell->detail->setMaxWidthPercentage(90.0f);
     cell->detail->setSingleLine(true);
-    cell->title->setGrow(1.0f);
 }
 
 }  // namespace
