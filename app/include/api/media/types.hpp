@@ -140,6 +140,11 @@ struct Stream {
     std::string codec;
     std::string language;
     std::string languageTag;
+    /// The name the FILE gives this track ("粤语", "普通话"), when the container has
+    /// one. The server's `displayTitle` is its own composition ("Chinese EAC3
+    /// stereo"), in the server's language — this field is what the player shows for
+    /// the same track, so labels agree and the choice can be matched on it.
+    std::string title;
     std::string displayTitle;
     bool selected = false;
     bool isDefault = false;
@@ -154,6 +159,7 @@ inline void from_json(const nlohmann::json& j, Stream& r) {
     r.codec = jstr(j, "codec");
     r.language = jstr(j, "language");
     r.languageTag = jstr(j, "languageTag");
+    r.title = jstr(j, "title");
     r.displayTitle = jstr(j, "displayTitle", jstr(j, "extendedDisplayTitle"));
     r.selected = jbool(j, "selected");
     r.isDefault = jbool(j, "default");
@@ -447,6 +453,7 @@ inline void to_json(nlohmann::json& j, const Stream& r) {
     j["codec"] = r.codec;
     j["language"] = r.language;
     j["languageTag"] = r.languageTag;
+    j["title"] = r.title;
     j["displayTitle"] = r.displayTitle;
     j["selected"] = r.selected;
     j["default"] = r.isDefault;  // from_json reads isDefault from "default"

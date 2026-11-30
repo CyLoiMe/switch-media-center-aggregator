@@ -2,6 +2,7 @@
 
 #include <fmt/format.h>
 
+#include "api/media/langs.hpp"
 #include "view/mpv_core.hpp"
 
 namespace trackapply {
@@ -13,6 +14,18 @@ namespace {
 const media::Part* firstPart(const media::Media& m) { return m.parts.empty() ? nullptr : &m.parts.front(); }
 
 std::string langOf(const media::Stream& s) { return s.languageTag.empty() ? s.language : s.languageTag; }
+
+/// "5.1", "2.0"… for the layouts people actually meet; empty for the rest.
+std::string layoutOf(int channels) {
+    switch (channels) {
+        case 1: return "1.0";
+        case 2: return "2.0";
+        case 6: return "5.1";
+        case 7: return "6.1";
+        case 8: return "7.1";
+        default: return {};
+    }
+}
 
 /// Ordinal of `s` among the same-language streams of the same file: what makes "the
 /// second Chinese track" reproducible on an episode whose titles differ slightly.
@@ -34,6 +47,13 @@ int nthOfStream(const media::Media& m, int streamType, const media::Stream& s) {
 
 }  // namespace
 
+std::string nameOf(const media::Stream& s) {
+    if (!s.title.empty()) return s.title;
+    const std::string lang = media::subtitleLangDisplay(langOf(s));
+    if (!lang.empty() && trackpref::normLang(lang) != "und") return lang;
+    return s.displayTitle;
+}
+
 std::vector<trackpref::Stream> streamsOf(const media::Media& m, int streamType) {
     std::vector<trackpref::Stream> out;
     const media::Part* part = firstPart(m);
@@ -42,7 +62,7 @@ std::vector<trackpref::Stream> streamsOf(const media::Media& m, int streamType) 
         if (s.streamType != streamType) continue;
         trackpref::Stream t;
         t.lang = langOf(s);
-        t.title = s.displayTitle;
+        t.title = nameOf(s);
         t.channels = s.channels;
         out.push_back(std::move(t));
     }
@@ -124,7 +144,23 @@ int64_t mpvTrackForPick(const trackpref::Pick& pick, int streamType) {
 }
 
 trackpref::Pick pickForStream(const media::Media& m, int streamType, const media::Stream& s) {
-    return trackpref::pickOf(trackpref::Stream{langOf(s), s.displayTitle, s.channels}, nthOfStream(m, streamType, s));
+    return trackpref::pickOf(trackpref::Stream{langOf(s), nameOf(s), s.channels}, nthOfStream(m, streamType, s));
+}
+
+std::string labelOf(const media::Stream& s) {
+    std::string name = nameOf(s);
+    // The codec/layout suffix belongs to audio ("EAC3 5.1"); on subtitles it would
+    // only add "srt" to every line.
+    if (s.streamType == media::streamTypeSubtitle) return name;
+
+    // codec + layout as a suffix: "粤语 · EAC3 5.1". Numeric layouts, not
+    // "stereo"/"mono", so the label reads the same in every UI language.
+    std::string detail = s.codec;
+    const std::string layout = layoutOf(s.channels);
+    if (!layout.empty()) detail += detail.empty() ? layout : " " + layout;
+    if (name.empty()) return detail;
+    if (detail.empty()) return name;
+    return name + " · " + detail;
 }
 
 trackpref::Pick pickForMpvTrack(const media::Media& m, int streamType, int64_t mpvId) {

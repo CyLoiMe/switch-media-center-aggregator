@@ -111,7 +111,10 @@ PlayerView::PlayerView(const plex::Item& item, const int64_t seekMs, int version
                 for (auto& s : part.streams) {
                     if (s.streamType != media::streamTypeSubtitle || s.key.empty()) continue;
                     std::string url = AppConfig::instance().backend().subtitleSidecarUrl(s.key);
-                    mpv.command("sub-add", url.c_str(), flag, s.displayTitle.c_str());
+                    // `nameOf`, not `labelOf`: this title is what the subtitle menu
+                    // shows AND what a remembered pick compares against.
+                    const std::string label = trackapply::nameOf(s);
+                    mpv.command("sub-add", url.c_str(), flag, label.c_str());
                 }
             }
             // External subtitles resolved lazily by the backend (Stremio addons):
@@ -533,7 +536,8 @@ void PlayerView::addExternalSubtitles() {
         // "auto" so they stay pickable in the subtitle menu without stealing it.
         bool preferred = !pref.empty() && s.languageTag == pref;
         const char* flag = preferred ? "select" : "auto";
-        mpv.command("sub-add", url.c_str(), flag, s.displayTitle.c_str(), s.languageTag.c_str());
+        const std::string label = trackapply::nameOf(s);
+        mpv.command("sub-add", url.c_str(), flag, label.c_str(), s.languageTag.c_str());
     }
 }
 

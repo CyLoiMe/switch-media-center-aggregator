@@ -378,8 +378,8 @@ void MediaMovie::buildTrackRows() {
             int nth = 0;
             for (const auto& prev : streams)
                 if (trackpref::normLang(prev.lang) == trackpref::normLang(lang)) nth++;
-            trackpref::Stream t{lang, s.displayTitle, s.channels};
-            names.push_back(s.displayTitle.empty() ? lang : s.displayTitle);
+            trackpref::Stream t{lang, trackapply::nameOf(s), s.channels};
+            names.push_back(trackapply::labelOf(s));
             picks.push_back(trackpref::pickOf(t, nth));
             streams.push_back(std::move(t));
         }
@@ -418,8 +418,8 @@ void MediaMovie::buildTrackRows() {
             int nth = 0;
             for (const auto& prev : streams)
                 if (trackpref::normLang(prev.lang) == trackpref::normLang(lang)) nth++;
-            trackpref::Stream t{lang, s.displayTitle, s.channels};
-            names.push_back(s.displayTitle.empty() ? lang : s.displayTitle);
+            trackpref::Stream t{lang, trackapply::nameOf(s), s.channels};
+            names.push_back(trackapply::labelOf(s));
             picks.push_back(trackpref::pickOf(t, nth));
             streams.push_back(std::move(t));
         }

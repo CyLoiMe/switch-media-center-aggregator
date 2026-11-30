@@ -132,6 +132,7 @@ inline media::Stream parseStream(const nlohmann::json& j) {
     s.codec = jstr(j, "Codec");
     s.language = jstr(j, "Language");
     s.displayTitle = jstr(j, "DisplayTitle");
+    s.title = jstr(j, "Title");  // the file's own track name, when it has one
     s.isDefault = jbool(j, "IsDefault");
     s.forced = jbool(j, "IsForced");
     s.channels = (int)jint(j, "Channels");

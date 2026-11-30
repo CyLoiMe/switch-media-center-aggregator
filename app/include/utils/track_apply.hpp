@@ -31,6 +31,17 @@ std::vector<trackpref::Stream> streamsOf(const media::Media& m, int streamType);
 /// The server stream behind a position returned by `trackpref::matchIndex()`.
 const media::Stream* streamAt(const media::Media& m, int streamType, int index);
 
+/// Label for menus: the file's own track name ("粤语"), else the language endonym
+/// ("中文"), plus " · EAC3 5.1" when the server reports a codec/layout. Never the
+/// bare server `displayTitle` unless there is nothing else — that one reads
+/// "Chinese EAC3 stereo" whatever the console's language is.
+std::string labelOf(const media::Stream& s);
+
+/// The same without the codec/layout suffix: what identifies the track. Use this as
+/// an mpv track title (`sub-add`) and when building a remembered pick, so the two
+/// sides compare equal.
+std::string nameOf(const media::Stream& s);
+
 /// The media::Stream a direct-play file's `ff-index` belongs to, or nullptr.
 const media::Stream* streamForFileIndex(const media::Media& m, int streamType, int64_t fileIndex);
 

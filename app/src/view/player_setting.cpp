@@ -287,7 +287,7 @@ void PlayerSetting::showAudioMenu(const plex::Media* src, const std::string& key
     if (src != nullptr && !src->parts.empty()) {
         for (auto& s : src->parts.front().streams) {
             if (s.streamType != plex::streamTypeAudio) continue;
-            names.push_back(s.displayTitle);
+            names.push_back(trackapply::labelOf(s));
             ids.push_back(s.id);
         }
     }
@@ -355,7 +355,7 @@ void PlayerSetting::showSubtitleMenu(const plex::Media* src, const std::string& 
             if (s.streamType != plex::streamTypeSubtitle) continue;
             int64_t id = s.id;
             if (id == selectedSubtitle) current = (int)names.size();
-            names.push_back(s.displayTitle);
+            names.push_back(trackapply::labelOf(s));
             actions.push_back([src, key, title, id]() {
                 selectedSubtitle = id;
                 if (const media::Stream* s = streamById(src, plex::streamTypeSubtitle, id))
