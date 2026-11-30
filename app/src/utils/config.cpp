@@ -45,6 +45,7 @@ std::unordered_map<AppConfig::Item, AppConfig::Option> AppConfig::settingMap = {
     {TRANSCODEC, {"transcodec", {"h264", "hevc"}}},
     {PLAYBACK_MODE, {"playback_mode", {"auto", "direct", "transcode"}}},
     {PLAYBACK_QUALITY_OVERRIDES, {"playback_quality_overrides"}},
+    {PLAYBACK_TRACKS, {"playback_tracks"}},
     {PLAYER_MAX_RESOLUTION,
         {
             "player_max_resolution",
@@ -246,9 +247,11 @@ bool AppConfig::init() {
     MPVCore::VIDEO_CODEC = this->getItem(TRANSCODEC, MPVCore::VIDEO_CODEC);
     if (MPVCore::VIDEO_CODEC != "hevc") MPVCore::VIDEO_CODEC = "h264";
     this->setItem(TRANSCODEC, MPVCore::VIDEO_CODEC);
-    // Removed connections leave their per-title caps behind: drop them at startup,
-    // when the server list is known (removeServer() does the same on the spot).
+    // Removed connections leave their per-title caps and track choices behind: drop
+    // them at startup, when the server list is known (removeServer() does the same
+    // on the spot).
     this->prunePlaybackQuality();
+    this->pruneTrackPrefs();
     MPVCore::AUDIO_CHANNELS = this->getItem(AUDIO_CHANNELS, MPVCore::AUDIO_CHANNELS);
     // 初始化自定义的硬件加速方案
     MPVCore::PLAYER_HWDEC_METHOD = this->getItem(PLAYER_HWDEC_CUSTOM, MPVCore::PLAYER_HWDEC_METHOD);
@@ -532,6 +535,129 @@ void AppConfig::prunePlaybackQuality() {
     if (all.size() != before) {
         brls::Logger::info("quality overrides: {} entries of removed connections dropped", before - all.size());
         this->setItem(PLAYBACK_QUALITY_OVERRIDES, all);
+    }
+}
+
+namespace {
+
+/// One remembered track choice: {"lang":"zh","title":"国语","ch":6,"nth":0}, or
+/// {"none":true} for "no subtitles". A description, deliberately: see track_pref.hpp.
+trackpref::Pick readTrackPick(const nlohmann::json& v) {
+    trackpref::Pick p;
+    if (!v.is_object()) return p;
+    try {
+        if (v.value("none", false)) {
+            p.none = true;
+            p.valid = true;
+            return p;
+        }
+        p.lang = v.value("lang", std::string());
+        p.title = v.value("title", std::string());
+        p.channels = v.value("ch", 0);
+        p.nth = v.value("nth", 0);
+        p.valid = !p.lang.empty();
+    } catch (const std::exception& ex) {
+        brls::Logger::warning("track pick: {}", ex.what());
+    }
+    return p;
+}
+
+nlohmann::json writeTrackPick(const trackpref::Pick& p) {
+    nlohmann::json j = nlohmann::json::object();
+    if (p.none) {
+        j["none"] = true;
+        return j;
+    }
+    j["lang"] = p.lang;
+    if (!p.title.empty()) j["title"] = p.title;
+    if (p.channels > 0) j["ch"] = p.channels;
+    if (p.nth > 0) j["nth"] = p.nth;
+    return j;
+}
+
+/// Same budget as the quality overrides: 200 titles × ~120 bytes ≈ 24 KB.
+constexpr size_t TRACK_PREFS_MAX = 200;
+
+}  // namespace
+
+bool AppConfig::trackPrefFor(const std::string& key, const std::string& title, bool audio, trackpref::Pick& out) {
+    out = {};
+    if (key.empty()) return false;
+    nlohmann::json all = this->getItem(PLAYBACK_TRACKS, nlohmann::json::object());
+    if (!all.is_object()) return false;
+    auto it = all.find(key);
+    if (it == all.end()) return false;
+    // The id now names something else (recycled ratingKey, replaced file): forget the
+    // choice rather than applying it to a stranger — same guard as the quality cap.
+    const std::string stored = it->value("title", std::string());
+    if (!stored.empty() && !title.empty() && stored != title) {
+        all.erase(it);
+        this->setItem(PLAYBACK_TRACKS, all);
+        brls::Logger::info("track prefs {} dropped: stored for \"{}\", now \"{}\"", key, stored, title);
+        return false;
+    }
+    const char* field = audio ? "a" : "s";
+    if (!it->contains(field)) return false;
+    out = readTrackPick((*it)[field]);
+    return out.valid;
+}
+
+void AppConfig::setTrackPrefFor(
+    const std::string& key, const std::string& title, bool audio, const trackpref::Pick& pick) {
+    if (key.empty()) return;
+    nlohmann::json all = this->getItem(PLAYBACK_TRACKS, nlohmann::json::object());
+    if (!all.is_object()) all = nlohmann::json::object();
+    const char* field = audio ? "a" : "s";
+
+    if (!pick.valid) {
+        // "Forget it": one field, and the entry itself once it holds nothing.
+        if (!all.contains(key) || !all[key].is_object()) return;
+        all[key].erase(field);
+        if (!all[key].contains("a") && !all[key].contains("s")) all.erase(key);
+        this->setItem(PLAYBACK_TRACKS, all);
+        return;
+    }
+
+    nlohmann::json& entry = all[key];
+    if (!entry.is_object()) entry = nlohmann::json::object();
+    entry["at"] = (int64_t)std::time(nullptr);
+    if (!title.empty()) entry["title"] = title;
+    entry[field] = writeTrackPick(pick);
+
+    // Bounded: the oldest write leaves first, so the file cannot grow forever.
+    while (all.size() > TRACK_PREFS_MAX) {
+        auto oldest = all.begin();
+        int64_t oldestAt = oldest->value("at", (int64_t)0);
+        for (auto it = all.begin(); it != all.end(); ++it) {
+            const int64_t at = it->value("at", (int64_t)0);
+            if (at < oldestAt) {
+                oldestAt = at;
+                oldest = it;
+            }
+        }
+        all.erase(oldest);
+    }
+    this->setItem(PLAYBACK_TRACKS, all);
+}
+
+void AppConfig::pruneTrackPrefs() {
+    nlohmann::json all = this->getItem(PLAYBACK_TRACKS, nlohmann::json::object());
+    if (!all.is_object() || all.empty()) return;
+    const size_t before = all.size();
+    for (auto it = all.begin(); it != all.end();) {
+        const std::string key = it.key();
+        const auto slash = key.find('/');
+        const std::string server = slash == std::string::npos ? std::string{} : key.substr(0, slash);
+        const bool known = !server.empty() && std::any_of(this->servers.begin(), this->servers.end(),
+                                             [&server](const AppServer& s) { return s.id == server; });
+        if (known)
+            ++it;
+        else
+            it = all.erase(it);
+    }
+    if (all.size() != before) {
+        brls::Logger::info("track prefs: {} entries of removed connections dropped", before - all.size());
+        this->setItem(PLAYBACK_TRACKS, all);
     }
 }
 
@@ -988,8 +1114,9 @@ bool AppConfig::removeServer(const std::string& id) {
         if (it->id == id) {
             this->servers.erase(it);
             this->save();
-            // Its per-title quality overrides are dead weight from here on.
+            // Its per-title overrides are dead weight from here on.
             this->prunePlaybackQuality();
+            this->pruneTrackPrefs();
             return this->servers.empty();
         }
     }

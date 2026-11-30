@@ -66,6 +66,13 @@ private:
     /// matching the preferred-language setting (PLAYER_SUBTITLE_LANG). Called on
     /// every (re)load — mpv drops sub-add'ed tracks on each loadfile.
     void addExternalSubtitles();
+    /// Applies what this title was last played with (audio track, subtitle or
+    /// "subtitles off") to the file that just loaded. Matched by description against
+    /// the streams of THIS file, so a track that is not there is simply not applied.
+    void applyTrackPrefs();
+    /// The backend stream id (`AudioStreamIndex` / `subtitleStreamID`) of the
+    /// remembered track, or 0 when nothing is remembered or nothing matches.
+    int64_t prefStreamId(bool audio);
     /// POST /:/timeline report (time/duration in ms)
     void reportTimeline(const std::string& state, int64_t timeMs);
     void reportStop();

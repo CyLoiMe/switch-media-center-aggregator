@@ -15,6 +15,7 @@
 #include "utils/download.hpp"
 #include "utils/rating.hpp"
 #include "utils/media_source.hpp"
+#include "utils/track_apply.hpp"
 #include "utils/offline_library.hpp"
 #include "utils/network_state.hpp"
 #include "tab/remote_view.hpp"
@@ -309,6 +310,121 @@ void MediaMovie::doMovie() {
             this->peopleHeader->setVisibility(brls::Visibility::GONE);
             this->people->setVisibility(brls::Visibility::GONE);
         });
+}
+
+void MediaMovie::buildTrackRows() {
+    this->btnAudio->setVisibility(brls::Visibility::GONE);
+    this->btnSubtitle->setVisibility(brls::Visibility::GONE);
+    if (this->movieItem.media.empty()) return;
+
+    const int v = (this->selectedVersion >= 0 && this->selectedVersion < int(this->movieItem.media.size()))
+                      ? this->selectedVersion
+                      : 0;
+    const media::Media& m = this->movieItem.media[size_t(v)];
+    if (m.parts.empty()) return;
+
+    // Same scope the player remembers under: the connection + the TITLE, where an
+    // episode shares its show's key (this page is normally a film, but the watchlist
+    // can open it on an episode, and the key has to match the player's or the choice
+    // would be written somewhere nobody reads).
+    auto& cfg = AppConfig::instance();
+    const bool seriesScope = !this->movieItem.grandparentRatingKey.empty();
+    const std::string& scope = seriesScope ? this->movieItem.grandparentRatingKey : this->movieItem.ratingKey;
+    const std::string& scopeTitle = seriesScope ? this->movieItem.grandparentTitle : this->movieItem.title;
+    const std::string server = cfg.activeServerId();
+    const std::string key = server.empty() ? scope : server + "/" + scope;
+    const std::string title = scopeTitle;
+
+    // ---- audio: only when there is something to choose ----
+    {
+        std::vector<trackpref::Stream> streams;
+        std::vector<trackpref::Pick> picks;
+        std::vector<std::string> names;
+        int serverDefault = 0;
+        for (const auto& s : m.parts.front().streams) {
+            if (s.streamType != media::streamTypeAudio) continue;
+            if (s.selected) serverDefault = int(names.size());
+            const std::string lang = s.languageTag.empty() ? s.language : s.languageTag;
+            // ordinal among the same-language tracks gathered so far: what makes
+            // "the second Chinese track" reproducible on the next file
+            int nth = 0;
+            for (const auto& prev : streams)
+                if (trackpref::normLang(prev.lang) == trackpref::normLang(lang)) nth++;
+            trackpref::Stream t{lang, s.displayTitle, s.channels};
+            names.push_back(s.displayTitle.empty() ? lang : s.displayTitle);
+            picks.push_back(trackpref::pickOf(t, nth));
+            streams.push_back(std::move(t));
+        }
+        if (names.size() > 1) {
+            int current = serverDefault;
+            trackpref::Pick remembered;
+            if (cfg.trackPrefFor(key, title, true, remembered)) {
+                const int idx = trackpref::matchIndex(remembered, streams);
+                if (idx >= 0) current = idx;
+            }
+            this->btnAudio->init(
+                "main/player/audio"_i18n, names, current, [key, title, picks](int index) {
+                    if (index < 0 || index >= int(picks.size())) return;
+                    // Written here so the next Play — and the next episode of a show —
+                    // starts the way it was chosen.
+                    AppConfig::instance().setTrackPrefFor(key, title, true, picks[size_t(index)]);
+                });
+            this->btnAudio->setVisibility(brls::Visibility::VISIBLE);
+        }
+    }
+
+    // ---- subtitles: "none" is an option too, and the one most often wanted ----
+    {
+        std::vector<trackpref::Stream> streams;
+        std::vector<trackpref::Pick> picks;
+        std::vector<std::string> names{"main/player/none"_i18n};
+        trackpref::Pick off;
+        off.none = true;
+        off.valid = true;
+        picks.push_back(off);
+        int serverDefault = 0;
+        for (const auto& s : m.parts.front().streams) {
+            if (s.streamType != media::streamTypeSubtitle) continue;
+            if (s.selected) serverDefault = int(names.size());
+            const std::string lang = s.languageTag.empty() ? s.language : s.languageTag;
+            int nth = 0;
+            for (const auto& prev : streams)
+                if (trackpref::normLang(prev.lang) == trackpref::normLang(lang)) nth++;
+            trackpref::Stream t{lang, s.displayTitle, s.channels};
+            names.push_back(s.displayTitle.empty() ? lang : s.displayTitle);
+            picks.push_back(trackpref::pickOf(t, nth));
+            streams.push_back(std::move(t));
+        }
+        if (names.size() > 1) {
+            int current = serverDefault;
+            trackpref::Pick remembered;
+            if (cfg.trackPrefFor(key, title, false, remembered)) {
+                if (remembered.none) {
+                    current = 0;
+                } else {
+                    const int idx = trackpref::matchIndex(remembered, streams);
+                    // +1: the "none" entry is in front of the stream list
+                    if (idx >= 0) current = idx + 1;
+                }
+            }
+            this->btnSubtitle->init(
+                "main/player/subtitle"_i18n, names, current, [key, title, picks](int index) {
+                    if (index < 0 || index >= int(picks.size())) return;
+                    AppConfig::instance().setTrackPrefFor(key, title, false, picks[size_t(index)]);
+                });
+            this->btnSubtitle->setVisibility(brls::Visibility::VISIBLE);
+        }
+    }
+
+    // Play's DOWN used to jump over an empty gap to the cast row (see applyMovie).
+    // The new rows sit in that gap, so aim at the first one that is actually visible —
+    // a route to a GONE view would strand the highlight.
+    if (this->btnAudio->getVisibility() == brls::Visibility::VISIBLE)
+        this->btnPlay->setCustomNavigationRoute(brls::FocusDirection::DOWN, "movie/audio");
+    else if (this->btnSubtitle->getVisibility() == brls::Visibility::VISIBLE)
+        this->btnPlay->setCustomNavigationRoute(brls::FocusDirection::DOWN, "movie/subtitle");
+    else
+        this->btnPlay->setCustomNavigationRoute(brls::FocusDirection::DOWN, "movie/people");
 }
 
 void MediaMovie::playSource(int mediaIndex) {
@@ -613,8 +729,10 @@ void MediaMovie::applyMovie(const media::Item& item) {
                 if (shortNames[i].empty()) shortNames[i] = fallback;
             }
             this->selectedVersion = 0;
-            this->btnSource->init(
-                "main/setting/version"_i18n, names, 0, [this](int index) { this->selectedVersion = index; });
+            this->btnSource->init("main/setting/version"_i18n, names, 0, [this](int index) {
+                this->selectedVersion = index;
+                this->buildTrackRows();  // another version, another set of tracks
+            });
             this->btnSource->setShortData(shortNames);
             // the cell is as wide as the poster: the value alone fits, the
             // dropdown still shows the title
@@ -628,6 +746,7 @@ void MediaMovie::applyMovie(const media::Item& item) {
         this->btnPlay->setMuted(false);
         this->btnPlay->setText(
             this->viewOffsetMs > 0 ? misc::sec2Time(this->viewOffsetMs / 1000) : "main/media/play"_i18n);
+        this->buildTrackRows();
     }
 
     // the personal list (watchlist/favorite) needs the account — online only

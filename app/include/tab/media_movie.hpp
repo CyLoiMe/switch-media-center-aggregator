@@ -43,6 +43,8 @@ private:
     BRLS_BIND(brls::Box, noticeBox, "movie/notice");
     BRLS_BIND(brls::Box, sourcesBox, "movie/sources");
     BRLS_BIND(SelectorCell, btnSource, "movie/source");
+    BRLS_BIND(SelectorCell, btnAudio, "movie/audio");
+    BRLS_BIND(SelectorCell, btnSubtitle, "movie/subtitle");
     BRLS_BIND(IconButton, btnPlay, "movie/play");
     BRLS_BIND(IconButton, btnDownload, "movie/download");
     BRLS_BIND(IconButton, btnWatchlist, "movie/watchlist");
@@ -62,6 +64,10 @@ private:
     void buildSources(const media::Item& item);
     /// Opens the player on a specific source row (item.media[mediaIndex]).
     void playSource(int mediaIndex);
+    /// Audio/subtitle rows under the buttons: what this title was last played with,
+    /// picked before playback. Hidden when the source offers no choice. Written to
+    /// the same store the in-player menus use, so both entries agree.
+    void buildTrackRows();
     /// Queues a download of a specific source row (Stremio: X on a release line).
     void downloadSource(int mediaIndex);
     /// reveals the personal-list button (watchlist/favorite) once its state is known

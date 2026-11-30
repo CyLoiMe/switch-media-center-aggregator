@@ -16,6 +16,7 @@
 #include "utils/wan_filter.hpp"
 #include "utils/wan_guard.hpp"
 #include "utils/playback_events.hpp"
+#include "utils/track_apply.hpp"
 #include "view/mpv_core.hpp"
 #include "view/player_setting.hpp"
 #include "view/video_view.hpp"
@@ -47,11 +48,11 @@ PlayerView::PlayerView(const plex::Item& item, const int64_t seekMs, int version
     // direct-access OSD pickers; &stream lets them switch transcode-side
     // tracks as well as embedded ones
     view->registerVideoSubtitle([this](...) {
-        PlayerSetting::showSubtitleMenu(&this->stream);
+        PlayerSetting::showSubtitleMenu(&this->stream, this->qualityKey, this->qualityTitle);
         return true;
     });
     view->registerVideoAudio([this](...) {
-        PlayerSetting::showAudioMenu(&this->stream);
+        PlayerSetting::showAudioMenu(&this->stream, this->qualityKey, this->qualityTitle);
         return true;
     });
     // playback failed -> try the other delivery path once before the error
@@ -118,6 +119,9 @@ PlayerView::PlayerView(const plex::Item& item, const int64_t seekMs, int version
             // fetch is still in flight, its callback adds them once it lands.
             this->mpvLoaded = true;
             this->addExternalSubtitles();
+            // Last: the remembered audio track and subtitle, now that every track of
+            // this file (including the sub-add'ed ones) exists in mpv.
+            this->applyTrackPrefs();
             break;
         }
         case MpvEventEnum::UPDATE_PROGRESS:
@@ -373,9 +377,15 @@ void PlayerView::startPlayback(const int64_t seekMs, bool forceDirect, int64_t f
     opts.forcePlaybackInfo = forcePlaybackInfo;
     opts.maxHeight = maxHeight;
     opts.plainPartUrl = this->plainPartUrl;
-    opts.audioStreamId = PlayerSetting::selectedAudio;
-    opts.subtitleStreamId = PlayerSetting::selectedSubtitle;
-    opts.burnSubtitles = PlayerSetting::selectedSubtitle > 0;
+    // Remembered choice for this title, matched against THIS file's streams; a miss
+    // falls back to what the OSD picked in this session (0 on a fresh start, i.e. the
+    // server's default) — and the OSD menus write to the same store, so the two
+    // cannot disagree for long.
+    const int64_t prefAudio = this->prefStreamId(/*audio=*/true);
+    const int64_t prefSub = this->prefStreamId(/*audio=*/false);
+    opts.audioStreamId = prefAudio > 0 ? prefAudio : PlayerSetting::selectedAudio;
+    opts.subtitleStreamId = prefSub > 0 ? prefSub : PlayerSetting::selectedSubtitle;
+    opts.burnSubtitles = opts.subtitleStreamId > 0;
     // the target the server encodes to when it transcodes (Settings → Playback)
     opts.videoCodec = MPVCore::VIDEO_CODEC;
     opts.sessionId = this->sessionId;
@@ -488,7 +498,11 @@ void PlayerView::resolveExternalSubtitles() {
             if (key != this->externalSubsItem) return;
             this->externalSubs = std::move(subs);
             // if the file is already playing, add now; otherwise MPV_LOADED will
-            if (this->mpvLoaded) this->addExternalSubtitles();
+            if (this->mpvLoaded) {
+                this->addExternalSubtitles();
+                // a sidecar that arrived after the load can be the remembered one
+                this->applyTrackPrefs();
+            }
         },
         [ASYNC_TOKEN, key](const std::string&) {
             ASYNC_RELEASE
@@ -520,6 +534,57 @@ void PlayerView::addExternalSubtitles() {
         bool preferred = !pref.empty() && s.languageTag == pref;
         const char* flag = preferred ? "select" : "auto";
         mpv.command("sub-add", url.c_str(), flag, s.displayTitle.c_str(), s.languageTag.c_str());
+    }
+}
+
+int64_t PlayerView::prefStreamId(bool audio) {
+    if (this->qualityKey.empty()) return 0;
+    trackpref::Pick pick;
+    if (!AppConfig::instance().trackPrefFor(this->qualityKey, this->qualityTitle, audio, pick)) return 0;
+    if (pick.none) return 0;  // "no subtitles": nothing to ask the server for
+
+    const int type = audio ? media::streamTypeAudio : media::streamTypeSubtitle;
+    const auto streams = trackapply::streamsOf(this->stream, type);
+    const int idx = trackpref::matchIndex(pick, streams);
+    const media::Stream* s = trackapply::streamAt(this->stream, type, idx);
+    // `id` is what the backend's AudioStreamIndex/subtitleStreamID expects (the
+    // container index on Jellyfin/Emby, the Plex stream id on Plex).
+    return s ? s->id : 0;
+}
+
+void PlayerView::applyTrackPrefs() {
+    auto& mpv = MPVCore::instance();
+    auto& cfg = AppConfig::instance();
+    if (this->qualityKey.empty()) return;
+
+    // audio: only when this file still offers the track the user picked. `aid` is set
+    // by mpv's own id (found through the container index), never by the server's id —
+    // and never to a number that does not exist, which is how an "off" audio track
+    // would look to the user.
+    trackpref::Pick apick;
+    if (cfg.trackPrefFor(this->qualityKey, this->qualityTitle, true, apick)) {
+        const auto streams = trackapply::streamsOf(this->stream, media::streamTypeAudio);
+        const media::Stream* s =
+            trackapply::streamAt(this->stream, media::streamTypeAudio, trackpref::matchIndex(apick, streams));
+        int64_t id = s ? trackapply::mpvTrackForFileIndex(s->index) : 0;
+        if (id <= 0) id = trackapply::mpvTrackForPick(apick, media::streamTypeAudio);
+        if (id > 0) mpv.setInt("aid", id);
+    }
+
+    // subtitles: "off" is a remembered answer too, and the only one that must be
+    // applied even though nothing matches.
+    trackpref::Pick spick;
+    if (cfg.trackPrefFor(this->qualityKey, this->qualityTitle, false, spick)) {
+        if (spick.none) {
+            mpv.setInt("sid", 0);
+            return;
+        }
+        const auto streams = trackapply::streamsOf(this->stream, media::streamTypeSubtitle);
+        const media::Stream* s =
+            trackapply::streamAt(this->stream, media::streamTypeSubtitle, trackpref::matchIndex(spick, streams));
+        int64_t id = s ? trackapply::mpvTrackForFileIndex(s->index) : 0;
+        if (id <= 0) id = trackapply::mpvTrackForPick(spick, media::streamTypeSubtitle);
+        if (id > 0) mpv.setInt("sid", id);
     }
 }
 

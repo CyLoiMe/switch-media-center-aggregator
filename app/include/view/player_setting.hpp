@@ -27,8 +27,13 @@ public:
     /// Plex Media for transcode-side stream selection; nullptr (local
     /// downloads) falls back to the embedded mpv tracks only. The subtitle
     /// picker also exposes a sync (sub-delay) offset.
-    static void showSubtitleMenu(const plex::Media* src);
-    static void showAudioMenu(const plex::Media* src);
+    ///
+    /// `key`/`title` are the per-title scope the choice is remembered under (the
+    /// show, for an episode) — empty in a context without a server title, which
+    /// simply means "do not remember".
+    static void showSubtitleMenu(const plex::Media* src, const std::string& key = {},
+        const std::string& title = {});
+    static void showAudioMenu(const plex::Media* src, const std::string& key = {}, const std::string& title = {});
 
     enum class Equalizer {
         BRIGHTNESS,

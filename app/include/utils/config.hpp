@@ -8,6 +8,8 @@
 #include <memory>
 #include <optional>
 
+#include "utils/track_pref.hpp"
+
 namespace media {
 class Backend;
 // opaque (scoped enums default to an int base, so this is a complete type) —
@@ -175,6 +177,11 @@ public:
         /// chosen — but never leaks to another title, which is what a single global
         /// remembered cap did.
         PLAYBACK_QUALITY_OVERRIDES,
+        /// Per-title audio/subtitle choice: a DESCRIPTION of the track (language,
+        /// title, channels, ordinal), never a stream number — the next episode is a
+        /// different file, and a number that no longer exists must not be applied.
+        /// Keyed like the quality overrides (the show for episodes).
+        PLAYBACK_TRACKS,
         PLAYER_MAX_RESOLUTION,
         OSD_ON_TOGGLE,
         TOUCH_GESTURE,
@@ -299,6 +306,15 @@ public:
     /// Drops entries whose connection no longer exists. Called at startup and after
     /// removeServer(), so deleting a server also deletes the caps it left behind.
     void prunePlaybackQuality();
+
+    /// The audio (audio = true) or subtitle choice remembered for a title. False
+    /// when nothing is stored, or when the stored entry belonged to another title
+    /// (a recycled id) — the entry is dropped in that case.
+    bool trackPrefFor(const std::string& key, const std::string& title, bool audio, trackpref::Pick& out);
+    /// Stores one choice. An invalid pick removes what was there.
+    void setTrackPrefFor(const std::string& key, const std::string& title, bool audio, const trackpref::Pick& pick);
+    /// Same pruning as the quality overrides: entries of deleted connections go.
+    void pruneTrackPrefs();
 
     struct Option {
         std::string key;

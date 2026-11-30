@@ -2,6 +2,7 @@
 #include "utils/config.hpp"
 #include "utils/event.hpp"
 #include "view/button_close.hpp"
+#include "utils/track_apply.hpp"
 #include "view/mpv_core.hpp"
 #include "view/player_setting.hpp"
 #include "view/video_view.hpp"
@@ -231,7 +232,26 @@ PlayerSetting::PlayerSetting(VideoView* video) {
 
 PlayerSetting::~PlayerSetting() { brls::Logger::debug("PlayerSetting: delete"); }
 
-void PlayerSetting::showAudioMenu(const plex::Media* src) {
+namespace {
+
+/// Remembers the choice for the title being played. `key` is empty for a local file
+/// or a download area, where there is no server title to hang the choice on.
+void rememberTrack(const std::string& key, const std::string& title, bool audio, const trackpref::Pick& pick) {
+    if (key.empty() || !pick.valid) return;
+    AppConfig::instance().setTrackPrefFor(key, title, audio, pick);
+}
+
+/// The server stream with this id, for the transcode-side menus.
+const media::Stream* streamById(const plex::Media* src, int streamType, int64_t id) {
+    if (!src || src->parts.empty()) return nullptr;
+    for (const auto& s : src->parts.front().streams)
+        if (s.streamType == streamType && s.id == id) return &s;
+    return nullptr;
+}
+
+}  // namespace
+
+void PlayerSetting::showAudioMenu(const plex::Media* src, const std::string& key, const std::string& title) {
     auto& mpv = MPVCore::instance();
 
     // embedded tracks (direct play, or the single track of a transcode)
@@ -248,9 +268,13 @@ void PlayerSetting::showAudioMenu(const plex::Media* src) {
         int current = (int)(mpv.getInt("aid", 1) - 1);
         auto* dropdown = new brls::Dropdown(
             "main/player/audio"_i18n, embedded,
-            [](int selected) {
+            [src, key, title](int selected) {
                 selectedAudio = selected + 1;
                 MPVCore::instance().setInt("aid", selectedAudio);
+                // What the user just heard is what the next episode should start with.
+                if (src)
+                    rememberTrack(key, title, true,
+                        trackapply::pickForMpvTrack(*src, plex::streamTypeAudio, selectedAudio));
             },
             current < 0 ? 0 : current);
         brls::Application::pushActivity(new brls::Activity(dropdown));
@@ -273,8 +297,10 @@ void PlayerSetting::showAudioMenu(const plex::Media* src) {
             if (ids[i] == selectedAudio) current = (int)i;
         auto* dropdown = new brls::Dropdown(
             "main/player/audio"_i18n, names,
-            [ids](int selected) {
+            [src, ids, key, title](int selected) {
                 selectedAudio = ids[selected];
+                if (const media::Stream* s = streamById(src, plex::streamTypeAudio, selectedAudio))
+                    rememberTrack(key, title, true, trackapply::pickForStream(*src, plex::streamTypeAudio, *s));
                 MPVCore::instance().getCustomEvent()->fire(QUALITY_CHANGE, nullptr);
             },
             current);
@@ -285,14 +311,19 @@ void PlayerSetting::showAudioMenu(const plex::Media* src) {
     brls::Application::notify("main/player/audio"_i18n);
 }
 
-void PlayerSetting::showSubtitleMenu(const plex::Media* src) {
+void PlayerSetting::showSubtitleMenu(const plex::Media* src, const std::string& key, const std::string& title) {
     auto& mpv = MPVCore::instance();
 
     std::vector<std::string> names = {"main/player/none"_i18n};
     // each entry's selection action; index aligned with `names`
-    std::vector<std::function<void()>> actions = {[]() {
+    std::vector<std::function<void()>> actions = {[key, title]() {
         selectedSubtitle = 0;
         MPVCore::instance().setInt("sid", 0);
+        // "no subtitles" is a choice worth remembering, not the absence of one.
+        trackpref::Pick off;
+        off.none = true;
+        off.valid = true;
+        rememberTrack(key, title, false, off);
     }};
     int current = 0;
 
@@ -308,9 +339,12 @@ void PlayerSetting::showSubtitleMenu(const plex::Media* src) {
         if (title.empty()) title = fmt::format("{} {}", "main/player/subtitle"_i18n, id);
         if (id == sidActive) current = (int)names.size();
         names.push_back(title);
-        actions.push_back([id]() {
+        actions.push_back([src, key, title, id]() {
             selectedSubtitle = id;
             MPVCore::instance().setInt("sid", id);
+            if (src)
+                rememberTrack(key, title, false,
+                    trackapply::pickForMpvTrack(*src, plex::streamTypeSubtitle, id));
         });
     }
 
@@ -322,8 +356,10 @@ void PlayerSetting::showSubtitleMenu(const plex::Media* src) {
             int64_t id = s.id;
             if (id == selectedSubtitle) current = (int)names.size();
             names.push_back(s.displayTitle);
-            actions.push_back([id]() {
+            actions.push_back([src, key, title, id]() {
                 selectedSubtitle = id;
+                if (const media::Stream* s = streamById(src, plex::streamTypeSubtitle, id))
+                    rememberTrack(key, title, false, trackapply::pickForStream(*src, plex::streamTypeSubtitle, *s));
                 MPVCore::instance().getCustomEvent()->fire(QUALITY_CHANGE, nullptr);
             });
         }
