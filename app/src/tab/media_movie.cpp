@@ -312,9 +312,26 @@ void MediaMovie::doMovie() {
         });
 }
 
+namespace {
+
+/// DetailCell is built for a settings list: its value is capped at 300 px, never
+/// shrinks, and a longer value wraps onto a second line that the row's fixed height
+/// then cuts off. On a full-width row that reads as "cut off, with a wide gap in the
+/// middle" — so give the value most of the row and keep it on one line.
+void layoutTrackCell(SelectorCell* cell) {
+    cell->detail->setMaxWidthPercentage(0.7f);
+    cell->detail->setShrink(1.0f);
+    cell->detail->setSingleLine(true);
+    cell->title->setGrow(1.0f);
+}
+
+}  // namespace
+
 void MediaMovie::buildTrackRows() {
     this->btnAudio->setVisibility(brls::Visibility::GONE);
     this->btnSubtitle->setVisibility(brls::Visibility::GONE);
+    layoutTrackCell(this->btnAudio);
+    layoutTrackCell(this->btnSubtitle);
     if (this->movieItem.media.empty()) return;
 
     const int v = (this->selectedVersion >= 0 && this->selectedVersion < int(this->movieItem.media.size()))
@@ -334,6 +351,17 @@ void MediaMovie::buildTrackRows() {
     const std::string server = cfg.activeServerId();
     const std::string key = server.empty() ? scope : server + "/" + scope;
     const std::string title = scopeTitle;
+
+    // What the server actually reported for this source: the rows only appear when
+    // there is something to choose, and "no subtitle row on a film that has
+    // subtitles" is answerable only from this line (the item's MediaStreams, not what
+    // mpv later finds in the file).
+    int audioCount = 0, subCount = 0;
+    for (const auto& st : m.parts.front().streams) {
+        if (st.streamType == media::streamTypeAudio) audioCount++;
+        else if (st.streamType == media::streamTypeSubtitle) subCount++;
+    }
+    brls::Logger::debug("detail {}: {} audio / {} subtitle stream(s)", this->movieItem.ratingKey, audioCount, subCount);
 
     // ---- audio: only when there is something to choose ----
     {
