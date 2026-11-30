@@ -245,13 +245,11 @@
                     <SelectorCell
                         id="movie/audio"
                         visibility="gone"
-                        height="40"
                         marginTop="6" />
 
                     <SelectorCell
                         id="movie/subtitle"
                         visibility="gone"
-                        height="40"
                         marginTop="6" />
 
                     <!-- Stremio "no stream" info notice (ABOVE the synopsis):

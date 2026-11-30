@@ -319,7 +319,10 @@ namespace {
 /// then cuts off. On a full-width row that reads as "cut off, with a wide gap in the
 /// middle" — so give the value most of the row and keep it on one line.
 void layoutTrackCell(SelectorCell* cell) {
-    cell->detail->setMaxWidthPercentage(0.7f);
+    // 70.0f, NOT 0.7f: this fork takes percentages 0..100 (`setWidthPercentage(100)`
+    // everywhere else). 0.7 meant 0.7% of the row — five pixels, which is where
+    // "粤…" came from.
+    cell->detail->setMaxWidthPercentage(70.0f);
     cell->detail->setShrink(1.0f);
     cell->detail->setSingleLine(true);
     cell->title->setGrow(1.0f);
