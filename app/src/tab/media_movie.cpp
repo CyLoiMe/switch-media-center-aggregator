@@ -15,6 +15,7 @@
 #include "utils/download.hpp"
 #include "utils/rating.hpp"
 #include "utils/media_source.hpp"
+#include "utils/playback_events.hpp"
 #include "utils/track_apply.hpp"
 #include "utils/offline_library.hpp"
 #include "utils/network_state.hpp"
@@ -116,6 +117,15 @@ MediaMovie::MediaMovie(const plex::Item& item, bool localContext)
     this->btnDownload->setCustomNavigationRoute(brls::FocusDirection::DOWN, "movie/people");
     this->btnWatchlist->setCustomNavigationRoute(brls::FocusDirection::DOWN, "movie/people");
 
+    // A film that has never been played can arrive without MediaStreams (the server
+    // has not probed the file yet) — and playing it is what makes the server learn
+    // them. Re-read the detail when a playback closes so the two track rows appear
+    // without leaving and re-entering the page.
+    this->playbackEndedSub = playbackEndedEvent().subscribe([this](const std::string& event, void*) {
+        if (event != "PlaybackEnded") return;
+        this->refreshTrackRows();
+    });
+
     this->btnPlay->registerClickAction([this](...) {
         // in the offline downloads area (or fully offline) a downloaded movie
         // plays from the local file; from the ONLINE library it keeps streaming
@@ -185,6 +195,7 @@ MediaMovie::MediaMovie(const plex::Item& item, bool localContext)
 }
 
 MediaMovie::~MediaMovie() {
+    playbackEndedEvent().unsubscribe(this->playbackEndedSub);
     brls::Logger::debug("Tab MediaMovie: delete");
     auto& dm = DownloadManager::instance();
     dm.getProgressEvent()->unsubscribe(this->progressSub);
@@ -457,6 +468,28 @@ void MediaMovie::buildTrackRows() {
         this->btnPlay->setCustomNavigationRoute(brls::FocusDirection::DOWN, "movie/subtitle");
     else
         this->btnPlay->setCustomNavigationRoute(brls::FocusDirection::DOWN, "movie/people");
+}
+
+void MediaMovie::refreshTrackRows() {
+    // Local catalog / Stremio: no server item to re-read, and no rows to build.
+    if (this->itemId.empty()) return;
+    if (media::preferLocal(this->localContext)) return;
+    if (AppConfig::instance().backend().type() == media::BackendType::Stremio) return;
+
+    ASYNC_RETAIN
+    AppConfig::instance().backend().getItemDetail(
+        this->itemId, true,
+        [ASYNC_TOKEN](const media::Item& item) {
+            ASYNC_RELEASE
+            // Only the media list is taken: re-applying the whole item would fight
+            // whatever the user changed on the page since it opened.
+            this->movieItem.media = item.media;
+            this->buildTrackRows();
+        },
+        [ASYNC_TOKEN](const std::string& ex) {
+            ASYNC_RELEASE
+            brls::Logger::warning("track rows not refreshed: {}", ex);
+        });
 }
 
 void MediaMovie::playSource(int mediaIndex) {

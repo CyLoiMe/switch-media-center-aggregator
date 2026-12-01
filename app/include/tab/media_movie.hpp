@@ -8,6 +8,7 @@
 #include <view/presenter.hpp>
 #include <api/plex/types.hpp>
 #include <utils/download.hpp>
+#include <utils/event.hpp>  // MPVCustomEvent::Subscription (playback ended)
 #include <view/svg_image.hpp>
 #include <view/selector_cell.hpp>
 
@@ -68,6 +69,11 @@ private:
     /// picked before playback. Hidden when the source offers no choice. Written to
     /// the same store the in-player menus use, so both entries agree.
     void buildTrackRows();
+    /// Re-reads the item detail when a playback ends and rebuilds those two rows: a
+    /// film nobody had played can arrive without MediaStreams (the server has not
+    /// probed the file yet), and playing it is what teaches the server. Only the rows
+    /// are rebuilt — the rest of the page is not re-rendered, so the scroll stays put.
+    void refreshTrackRows();
     /// Queues a download of a specific source row (Stremio: X on a release line).
     void downloadSource(int mediaIndex);
     /// reveals the personal-list button (watchlist/favorite) once its state is known
@@ -76,6 +82,7 @@ private:
     void updateWatchlistButton();
 
     DownloadManager::ProgressEvent::Subscription progressSub;
+    MPVCustomEvent::Subscription playbackEndedSub{};
     DownloadManager::StatusEvent::Subscription statusSub;
 
     int64_t viewOffsetMs = 0;

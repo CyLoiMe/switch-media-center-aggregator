@@ -245,12 +245,14 @@
                     <SelectorCell
                         id="movie/audio"
                         visibility="gone"
-                        marginTop="6" />
+                        marginTop="10"
+                        marginBottom="7" />
 
                     <SelectorCell
                         id="movie/subtitle"
                         visibility="gone"
-                        marginTop="6" />
+                        marginTop="7"
+                        marginBottom="18" />
 
                     <!-- Stremio "no stream" info notice (ABOVE the synopsis):
                          built in C++ (media_movie.cpp::buildSources) only when a
