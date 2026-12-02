@@ -6,13 +6,20 @@
 
 - **The audio track and subtitle you pick are remembered per title** (per show, for an
   episode). A pick used to last until the file ended, so every new episode opened with
-  the server's default again. The choice is now stored as a description — language,
-  title, channels, ordinal — not as a stream number, and matched against the streams
-  of the file about to play; an episode whose tracks differ falls back to the language
-  preference instead of selecting the wrong track or failing. "No subtitles" is
+  the server's default again. The choice is stored as a description — language, title,
+  channels, ordinal — not as a stream number, and matched against the streams of the
+  file about to play; an episode whose tracks differ falls back to the language
+  preference instead of selecting a wrong track or failing. "No subtitles" is
   remembered too.
 - **Films have an audio and a subtitle row on their detail page**, under Play: the same
   choice, made before playback, written to the same store the in-player menus use.
+
+### Fixed
+
+- **Tracks are named the way the file names them.** The detail row said "chinese EAC3
+  stereo" for the track the player's own menu called "粤语": one used the server's
+  composed title, the other the container's. Both now read the file's track name
+  first, then the language ("中文"), then codec and layout ("粤语 · EAC3 2.0").
 
 ## [0.2.1] — 2026-11-27
 
